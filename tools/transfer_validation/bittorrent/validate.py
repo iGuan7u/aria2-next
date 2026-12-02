@@ -3,7 +3,8 @@
 
 Scenarios: a seed and a leecher, file selection in a multi-file torrent, a
 magnet link that pauses for file selection, progress kept across pause and an
-engine restart, and a .torrent fetched over HTTP that starts its download.
+engine restart, a .torrent fetched over HTTP that starts its download, and
+operator IP preferences with initial-load failure, fallback and live reload.
 """
 
 from __future__ import annotations
@@ -173,6 +174,109 @@ def scenario_follow(seed, leecher, fixtures, torrent, expected, peer) -> dict:
     return {"torrentTask": followed[0]}
 
 
+def preference_status(engine: EngineProcess, *, revision: int = -1, error: bool = False) -> dict:
+    deadline = time.monotonic() + 15
+    last: dict = {}
+    while time.monotonic() < deadline:
+        last = engine.rpc.call("aria2.getBtSessionStatus")["peerPreference"]
+        if not last["loading"] and bool(last["lastError"]) == error:
+            if error or int(last["revision"]) > revision:
+                return last
+        time.sleep(0.05)
+    raise TimeoutError(f"operator preference did not settle: {last}")
+
+
+def scenario_preference(run, engine_path, torrent, expected, slow_expected, peer, magnet) -> dict:
+    engine = EngineProcess(run, "preference", engine_path)
+    directory = run.fixtures / "operator-ip"
+    directory.mkdir()
+    data = directory / "cmcc46.txt"
+    data.write_text("invalid CIDR\n", encoding="utf-8")
+    engine.start(ISOLATED + ["--bt-preferred-operator=cmcc", f"--bt-operator-ip-dir={directory}"])
+    try:
+        # A torrent submitted during the initial asynchronous load must not
+        # start with native preferences if that load subsequently fails.
+        rejected = engine.add_torrent(torrent, COMMON)
+        deadline = time.monotonic() + 15
+        failed = engine.rpc.call("aria2.tellStatus", [rejected])
+        while failed["status"] != "error" and time.monotonic() < deadline:
+            time.sleep(0.05)
+            failed = engine.rpc.call("aria2.tellStatus", [rejected])
+        if failed["status"] != "error":
+            raise RuntimeError(f"preference: invalid initial data did not reject task: {failed}")
+        if int(failed["completedLength"]) != 0 or failed.get("errorCode") != "28":
+            raise RuntimeError(f"preference: expected a configuration rejection: {failed}")
+        initial = preference_status(engine, error=True)
+        if initial["activeOperator"] != "none" or initial["preferredAttempts"] != "0":
+            raise RuntimeError(f"preference: initial failure installed a policy: {initial}")
+
+        data.write_text("127.0.0.1/32\n", encoding="utf-8")
+        engine.rpc.call("aria2.reloadBtOperatorIp")
+        loaded = preference_status(engine, revision=int(initial["revision"]))
+        if loaded["sha256"] != sha256(data) or loaded["activeOperator"] != "cmcc":
+            raise RuntimeError(f"preference: wrong loaded data: {loaded}")
+        gid = str(engine.rpc.call("aria2.addUri", [[magnet],
+                      {**COMMON, "max-download-limit": "512K"}]))
+        engine.rpc.call("aria2.addBtPeers", [gid, [peer]])
+        wait(engine, gid, lambda s: int(s["completedLength"]) >= 256 * 1024,
+             "preferred magnet payload")
+        attempts = preference_status(engine)
+        peers_before = engine.rpc.call("aria2.getPeers", [gid])
+        if int(attempts["preferredAttempts"]) < 1 or not any(
+                p["preferredOperatorMatch"] for p in peers_before):
+            raise RuntimeError(f"preference: preferred connection not observed: {attempts}")
+
+        # Updating rules must reclassify the existing connection without
+        # disconnecting it. A later malformed reload must retain this snapshot.
+        data.write_text("203.0.113.0/24\n", encoding="utf-8")
+        engine.rpc.call("aria2.reloadBtOperatorIp")
+        changed = preference_status(engine, revision=int(loaded["revision"]))
+        peers_after = engine.rpc.call("aria2.getPeers", [gid])
+        if not peers_after or any(p["preferredOperatorMatch"] for p in peers_after):
+            raise RuntimeError(f"preference: connection lost or not reclassified: {peers_after}")
+        data.write_text("203.0.113.0/24\ninvalid\n", encoding="utf-8")
+        engine.rpc.call("aria2.reloadBtOperatorIp")
+        retained = preference_status(engine, error=True)
+        if retained["revision"] != changed["revision"] or retained["sha256"] != changed["sha256"]:
+            raise RuntimeError("preference: malformed reload replaced the valid snapshot")
+
+        ordinary = engine.add_torrent(torrent, COMMON)
+        engine.rpc.call("aria2.addBtPeers", [ordinary, [peer]])
+        engine.rpc.wait_complete(ordinary, 45)
+        fallback = preference_status(engine, error=True)
+        if int(fallback["otherAttempts"]) < 1 or int(fallback["fallbacks"]) < 1:
+            raise RuntimeError(f"preference: ordinary fallback not observed: {fallback}")
+        if sha256(engine.download_dir / "payload.bin") != expected:
+            raise RuntimeError("preference: fallback payload digest mismatch")
+
+        engine.rpc.call("aria2.changeGlobalOption", [{"bt-preferred-operator": "none"}])
+        disabled = preference_status(engine, revision=int(changed["revision"]))
+        if disabled["activeOperator"] != "none":
+            raise RuntimeError(f"preference: disabling failed: {disabled}")
+        # A failed enable from native mode must retain native mode for new
+        # torrents too, not turn a reload error into a permanent add failure.
+        engine.rpc.call("aria2.changeGlobalOption", [{"bt-preferred-operator": "cmcc"}])
+        native_retained = preference_status(engine, error=True)
+        if native_retained["activeOperator"] != "none":
+            raise RuntimeError("preference: failed enable changed the native policy")
+        recovered = engine.add_torrent(torrent, {
+            **COMMON, "dir": str(engine.download_dir / "native-after-error")})
+        engine.rpc.call("aria2.addBtPeers", [recovered, [peer]])
+        engine.rpc.wait_complete(recovered, 45)
+        if sha256(engine.download_dir / "native-after-error" / "payload.bin") != expected:
+            raise RuntimeError("preference: native recovery digest mismatch")
+        engine.rpc.call("aria2.changeGlobalOption", [{"bt-preferred-operator": "none"}])
+        preference_status(engine, revision=int(disabled["revision"]))
+        engine.rpc.wait_complete(gid, 60)
+        if sha256(engine.download_dir / "slow.bin") != slow_expected:
+            raise RuntimeError("preference: preferred magnet digest mismatch")
+        return {"initialFailure": True, "preferredAttempts": attempts["preferredAttempts"],
+                "otherAttempts": fallback["otherAttempts"], "fallbacks": fallback["fallbacks"],
+                "retainedRevision": retained["revision"], "disabled": True}
+    finally:
+        engine.stop()
+
+
 def validate(run: RunDirectory, engine_path: Path | None) -> dict[str, object]:
     creator = build_creator()
     seed = EngineProcess(run, "seed", engine_path)
@@ -201,7 +305,7 @@ def validate(run: RunDirectory, engine_path: Path | None) -> dict[str, object]:
     try:
         seed_torrent(seed, torrent)
         multi_gid = seed_torrent(seed, multi)
-        seed_torrent(seed, slow, {"max-upload-limit": "1M"})
+        slow_gid = seed_torrent(seed, slow, {"max-upload-limit": "1M"})
         peer = endpoint(seed)
         magnet = seed.rpc.call("aria2.tellStatus", [multi_gid])["bittorrent"]["magnetLink"]
         inspected = seed.rpc.call("aria2.inspectTorrent",
@@ -214,6 +318,9 @@ def validate(run: RunDirectory, engine_path: Path | None) -> dict[str, object]:
         results["magnet"] = scenario_magnet(seed, leecher, magnet, digests, peer)
         results["restart"] = scenario_restart(seed, leecher, slow, slow_expected, peer, session)
         results["follow"] = scenario_follow(seed, leecher, run.fixtures, torrent, expected, peer)
+        slow_magnet = seed.rpc.call("aria2.tellStatus", [slow_gid])["bittorrent"]["magnetLink"]
+        results["preference"] = scenario_preference(
+            run, engine_path, torrent, expected, slow_expected, peer, slow_magnet)
     finally:
         leecher.stop()
         seed.stop()

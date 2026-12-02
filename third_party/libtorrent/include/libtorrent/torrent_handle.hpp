@@ -21,6 +21,7 @@ see LICENSE file.
 #define TORRENT_TORRENT_HANDLE_HPP_INCLUDED
 
 #include "libtorrent/config.hpp"
+#include "libtorrent/peer_connection_preferences.hpp"
 
 #include <vector>
 #include <set>
@@ -1313,6 +1314,11 @@ namespace aux {
 		// torrent. New peers will have to be acquired before resuming, from
 		// trackers, DHT or local service discovery, for example.
 		void clear_peers();
+
+		// Asynchronously replace the outgoing download peer preference snapshot.
+		// A null pointer restores native selection. Existing connections remain.
+		void set_peer_connection_preferences(
+			std::shared_ptr<peer_connection_preferences const> preferences) const;
 
 		// ``set_max_uploads()`` sets the maximum number of peers that's unchoked
 		// at the same time on this torrent. If you set this to -1, there will be

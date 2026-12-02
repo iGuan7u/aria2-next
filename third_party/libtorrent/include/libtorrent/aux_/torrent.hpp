@@ -697,6 +697,9 @@ namespace libtorrent::aux {
 
 		void set_max_uploads(int limit, bool state_update = true);
 		int max_uploads() const { return int(m_max_uploads); }
+		void set_peer_connection_preferences(
+			std::shared_ptr<peer_connection_preferences const> preferences);
+
 		void set_max_connections(int limit, bool state_update = true);
 		int max_connections() const { return int(m_max_connections); }
 
@@ -1391,6 +1394,7 @@ namespace libtorrent::aux {
 		// member functions. Don't forget to also call peers_erased()
 		// on the erased member after the peer_list call
 		torrent_state get_peer_list_state();
+		std::shared_ptr<peer_connection_preferences const> m_connection_preferences;
 
 		void construct_storage();
 		void update_list(torrent_list_index_t list, bool in);

@@ -125,6 +125,22 @@ cached status once a second, so status queries never wait for libtorrent.
    existing files when there is none. `hash-check-only` drops the resume data
    so every existing piece is hashed, then completes.
 5. Global speed limits apply to libtorrent and to HTTP separately.
+6. Optional `bt-preferred-operator` biases outgoing download connections using
+   local `china-operator-ip` CIDRs from `bt-operator-ip-dir/<operator>46.txt`.
+   The disk pool validates complete snapshots before control publishes them to
+   libtorrent; initial torrent additions wait for validation. A failed initial
+   load rejects additions, while failed reloads retain the previous policy.
+   Native eligibility, retry backoff, failure counts and local-peer precedence
+   remain in force. At equal health, three selections favor the preferred set
+   and the fourth favors other peers; an empty group immediately lends its turn.
+   Groups retain native internal ordering. Each scan visits at most 300 peers
+   and caches up to 10 candidates per group, so preference applies within bounded
+   scans rather than imposing a global order. New peers, replacement snapshots
+   and periodic rescans refresh decisions without restarting the scan cursor.
+   Both regular and tracker-boost connections use this selection. Existing and
+   incoming connections, seeding and cross-torrent slot allocation keep native
+   behavior. The policy and counters are not stored in libtorrent resume data;
+   the configured policy is reapplied when a torrent is added again.
 
 State below `--state-dir/bittorrent` keeps the layout of earlier releases:
 `session` (DHT nodes), `torrents/<sha1>.torrent` (metainfo of tasks added

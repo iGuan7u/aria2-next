@@ -102,6 +102,10 @@ void registerBtMethods(Dispatcher& d, Engine& e)
     const auto revision = e.bt().replaceBlocklist(std::move(blocklist));
     return json::object{{"ruleCount", rules}, {"revision", revision}};
   });
+  d.add("aria2.reloadBtOperatorIp", [&e](json::array&) -> json::value {
+    e.bt().reloadOperatorIp();
+    return "OK"; // completion and load errors are reported by getBtSessionStatus
+  });
   d.add("aria2.getBtSessionStatus", [&e](json::array&) -> json::value {
     return e.bt().status();
   });

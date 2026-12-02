@@ -136,6 +136,8 @@ configuration file, where no shell expands it.
 | `--bt-anonymous-mode` | flag | `false` | Hide client identity from peers and trackers. |
 | `--bt-user-agent` | VALUE | `qBittorrent/5.2.3` | User agent sent to trackers. |
 | `--bt-peer-id-prefix` | VALUE | `-qB5230-` | Peer ID prefix. |
+| `--bt-preferred-operator` | `none` \| `chinanet` \| `unicom` \| `cmcc` \| `cernet` \| `cstnet` | `none` | Prefer outgoing download peers in this operator IP set. |
+| `--bt-operator-ip-dir` | PATH |  | Directory of china-operator-ip <operator>46.txt CIDR files. |
 | `--bt-peer-blocklist` | PATH |  | Blocklist of peer IP ranges (eMule DAT, P2P or CIDR). |
 | `--bt-blocklist-scope` | `peers` \| `peers-and-trackers` \| `all` | `peers` | Connections checked against the blocklist. |
 | `--bt-rate-limit-overhead` | flag | `false` | Count protocol overhead against speed limits. |

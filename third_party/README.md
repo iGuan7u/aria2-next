@@ -40,7 +40,17 @@ Boost is a header subset for the maintained Boost.Asio and libtorrent
 configuration. Disabled WebTorrent, I2P, and fallback cryptography include
 trees are excluded.
 
-The libtorrent tree carries an aria2-next setting extension for encrypted-first
+The libtorrent tree carries an aria2-next generic outgoing peer preference
+extension (`peer_connection_preferences`, `add_torrent_params::connection_preferences`
+and `torrent_handle::set_peer_connection_preferences`). It accepts immutable IP
+range snapshots, preserves native eligibility and within-group ordering, and
+biases equal-health download attempts three to one while retaining bounded scans
+and fallback. Snapshot counters are atomic; operator names, file loading and
+updates belong to `src/bt/`, not libtorrent. This is a local extension, not an
+upstream API; the maintained static build compiles both sides together. The
+policy is not serialized into resume data.
+
+The libtorrent tree also carries an aria2-next setting extension for encrypted-first
 peer negotiation with libtorrent's native plaintext fallback. NAT-PMP deletes
 only mappings the gateway granted when closing; asking a silent gateway to
 delete the others held session shutdown for about 20 seconds. Outgoing TLS

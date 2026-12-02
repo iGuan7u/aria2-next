@@ -15,11 +15,13 @@
 #include <boost/json/array.hpp>
 #include <libtorrent/alert_types.hpp>
 #include <libtorrent/bdecode.hpp>
+#include <libtorrent/error_code.hpp>
 #include <libtorrent/session.hpp>
 #include <libtorrent/session_params.hpp>
 #include <libtorrent/session_stats.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <utility>
 #include <thread>
 
@@ -266,6 +268,7 @@ Session::Session(Engine& engine) : engine_(engine), ticker_(engine.io())
     metrics_.emplace_back(key, lt::find_metric_idx(metric));
   }
   loadBlocklist();
+  reloadOperatorIp();
   tick();
 }
 
@@ -326,6 +329,7 @@ void Session::dispatch(lt::alert* alert)
       session_->remove_torrent(added->handle); // the task is gone
       return;
     }
+    added->handle.set_peer_connection_preferences(operatorIp_.preferences);
     tasks_[added->handle] = task;
     task->attached(added->handle);
     return;
@@ -436,6 +440,94 @@ std::uint64_t Session::replaceBlocklist(Blocklist blocklist)
   return blocklistRevision_;
 }
 
+void Session::publishOperatorIp(OperatorIp data)
+{
+  operatorValid_ = true;
+  ++operatorRevision_;
+  if (data.preferences) {
+    data.preferences->revision = operatorRevision_;
+  }
+  operatorIp_ = std::move(data);
+  operatorError_.clear();
+  operatorLoadedAt_ = std::chrono::duration_cast<std::chrono::seconds>(
+                          std::chrono::system_clock::now().time_since_epoch())
+                          .count();
+  for (const auto& [handle, task] : tasks_) {
+    try {
+      handle.set_peer_connection_preferences(operatorIp_.preferences);
+    }
+    catch (const lt::system_error& error) {
+      // The network thread may remove a torrent before its removal alert is
+      // drained here. That dying handle must not interrupt policy publication.
+      if (error.code() != lt::errors::invalid_torrent_handle) {
+        throw;
+      }
+    }
+  }
+}
+
+void Session::flushPendingAdds()
+{
+  for (auto& [owner, params] : std::exchange(pendingAdds_, {})) {
+    if (auto task = owner.lock()) {
+      add(task, std::move(params));
+    }
+  }
+}
+
+void Session::reloadOperatorIp()
+{
+  if (closed_) {
+    return;
+  }
+  const auto request = ++operatorRequest_;
+  const auto name = engine_.global().get("bt-preferred-operator");
+  const auto directory = engine_.global().get("bt-operator-ip-dir");
+  if (name == "none") {
+    operatorLoading_ = false;
+    operatorReady_ = true;
+    publishOperatorIp({});
+    flushPendingAdds();
+    return;
+  }
+  if (!operatorStrand_) {
+    operatorStrand_ = engine_.disk().strand();
+  }
+  operatorLoading_ = true;
+  engine_.disk().run(
+      *operatorStrand_,
+      [directory, name] {
+        std::pair<OperatorIp, std::string> result;
+        try {
+          result.first = loadOperatorIp(directory, name);
+        }
+        catch (const std::exception& error) {
+          result.second = error.what();
+        }
+        return result;
+      },
+      [this, request](auto result) {
+        if (closed_ || request != operatorRequest_) {
+          return; // superseded loads must never replace a newer policy
+        }
+        operatorLoading_ = false;
+        operatorReady_ = true;
+        if (result.second.empty()) {
+          publishOperatorIp(std::move(result.first));
+        }
+        else {
+          operatorError_ = std::move(result.second);
+          log::error("Operator IP preference: {}", operatorError_);
+        }
+        flushPendingAdds();
+      });
+}
+
+bool Session::preferredOperatorMatch(const lt::address& remote) const
+{
+  return operatorIp_.preferences && operatorIp_.preferences->prefers(remote);
+}
+
 void Session::optionsChanged(const std::vector<std::string>& names)
 {
   if (!session_ || std::none_of(names.begin(), names.end(), affectsSession)) {
@@ -447,6 +539,10 @@ void Session::optionsChanged(const std::vector<std::string>& names)
   catch (const Error& error) {
     log::error("BitTorrent settings not applied: {}", error.what());
   }
+  if (std::find(names.begin(), names.end(), "bt-preferred-operator") != names.end() ||
+      std::find(names.begin(), names.end(), "bt-operator-ip-dir") != names.end()) {
+    reloadOperatorIp();
+  }
   if (std::find(names.begin(), names.end(), "bt-peer-blocklist") != names.end()) {
     loadBlocklist();
   }
@@ -457,6 +553,15 @@ void Session::optionsChanged(const std::vector<std::string>& names)
 
 void Session::add(const std::shared_ptr<BtTask>& task, lt::add_torrent_params params)
 {
+  if (!operatorReady_) {
+    pendingAdds_.emplace_back(task, std::move(params));
+    return;
+  }
+  if (!operatorValid_) {
+    task->addFailed(ErrorCode::Option, operatorError_);
+    return;
+  }
+  params.connection_preferences = operatorIp_.preferences;
   params.userdata = lt::client_data_t(task.get());
   adding_[task.get()] = task;
   session_->async_add_torrent(std::move(params));
@@ -526,6 +631,24 @@ json::object Session::status() const
   out["droppedAlerts"] = std::to_string(droppedAlerts_);
   out["dhtStateHealthy"] = out["dhtNodes"].as_string() != "0" ? "true" : "false";
   out["blocklistRules"] = std::to_string(blocklistRules_);
+  const auto preferences = operatorIp_.preferences;
+  out["peerPreference"] = json::object{
+      {"configuredOperator", engine_.global().get("bt-preferred-operator")},
+      {"activeOperator", preferences ? operatorIp_.name : "none"},
+      {"loading", operatorLoading_},
+      {"revision", std::to_string(operatorRevision_)},
+      {"sha256", operatorIp_.sha256},
+      {"source", operatorIp_.path},
+      {"loadedAt", std::to_string(operatorLoadedAt_)},
+      {"rules", std::to_string(operatorIp_.rules)},
+      {"preferredAttempts",
+       std::to_string(preferences ? preferences->preferred_attempts.load()
+                                  : 0)},
+      {"otherAttempts",
+       std::to_string(preferences ? preferences->other_attempts.load() : 0)},
+      {"fallbacks",
+       std::to_string(preferences ? preferences->fallbacks.load() : 0)},
+      {"lastError", operatorError_}};
   return out;
 }
 

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -25,6 +26,11 @@ int main(int argc, char** argv)
     return 1;
   }
 
+  // Selection scenarios refer to file indexes; directory enumeration order
+  // differs across filesystems and must not define those indexes.
+  std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) {
+    return a.filename < b.filename;
+  });
   lt::create_torrent torrent(std::move(files), 256 * 1024, flags);
   lt::set_piece_hashes(torrent, input.parent_path().string());
   torrent.set_creator("Aria2 Next Transfer Validation Suite");

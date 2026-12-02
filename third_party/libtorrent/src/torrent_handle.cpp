@@ -800,6 +800,12 @@ namespace libtorrent {
 		async_call(&aux::torrent::add_peer, adr, source, flags);
 	}
 
+	void torrent_handle::set_peer_connection_preferences(
+		std::shared_ptr<peer_connection_preferences const> preferences) const
+	{
+		async_call(&aux::torrent::set_peer_connection_preferences, std::move(preferences));
+	}
+
 	void torrent_handle::clear_peers()
 	{
 		async_call(&aux::torrent::clear_peers);

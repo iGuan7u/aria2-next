@@ -16,6 +16,7 @@ see LICENSE file.
 #include <string>
 #include <vector>
 #include <map>
+#include <memory>
 #include <functional>
 #include <ctime>
 
@@ -32,6 +33,7 @@ see LICENSE file.
 #include "libtorrent/client_data.hpp"
 #include "libtorrent/aux_/noexcept_movable.hpp"
 #include "libtorrent/fwd.hpp"
+#include "libtorrent/peer_connection_preferences.hpp"
 
 namespace libtorrent {
 
@@ -177,6 +179,9 @@ TORRENT_VERSION_NAMESPACE_3
 		// (see torrent_handle::add_extension()). It will also be stored in the
 		// torrent object and can be retrieved by calling userdata().
 		client_data_t userdata;
+
+		// Local policy, deliberately not serialized into resume data.
+		std::shared_ptr<peer_connection_preferences const> connection_preferences;
 
 		// can be set to control the initial file priorities when adding a
 		// torrent. The semantics are the same as for

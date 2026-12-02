@@ -129,6 +129,8 @@ constexpr std::array catalog{
   OptionSpec{"bt-anonymous-mode", 0, Flag, "false", Global, "bittorrent", "Hide client identity from peers and trackers."},
   OptionSpec{"bt-user-agent", 0, Text, "qBittorrent/5.2.3", Global, "bittorrent", "User agent sent to trackers."},
   OptionSpec{"bt-peer-id-prefix", 0, Text, "-qB5230-", Global, "bittorrent", "Peer ID prefix."},
+  OptionSpec{"bt-preferred-operator", 0, Choice, "none", Global, "bittorrent", "Prefer outgoing download peers in this operator IP set.", 0, 0, "none|chinanet|unicom|cmcc|cernet|cstnet"},
+  OptionSpec{"bt-operator-ip-dir", 0, Path, "", Global, "bittorrent", "Directory of china-operator-ip <operator>46.txt CIDR files."},
   OptionSpec{"bt-peer-blocklist", 0, Path, "", Global, "bittorrent", "Blocklist of peer IP ranges (eMule DAT, P2P or CIDR)."},
   OptionSpec{"bt-blocklist-scope", 0, Choice, "peers", Global, "bittorrent", "Connections checked against the blocklist.", 0, 0, "peers|peers-and-trackers|all"},
   OptionSpec{"bt-rate-limit-overhead", 0, Flag, "false", Global, "bittorrent", "Count protocol overhead against speed limits."},

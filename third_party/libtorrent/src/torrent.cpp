@@ -276,6 +276,7 @@ aux::vector<download_priority_t, piece_index_t> file_to_piece_prio(
 		, m_outstanding_file_priority(false)
 		, m_complete_sent(false)
 	{
+		m_connection_preferences = std::move(p.connection_preferences);
 		TORRENT_ASSERT_PRECOND(!is_complete(m_part_file_dir));
 		// This is stored in 2 bits
 		TORRENT_ASSERT_PRECOND(static_cast<std::uint8_t>(p.storage_mode) < 4);
@@ -11631,10 +11632,18 @@ namespace {
 			settings().get_int(settings_pack::urlseed_wait_retry)));
 	}
 
+	void torrent::set_peer_connection_preferences(
+		std::shared_ptr<peer_connection_preferences const> preferences)
+	{
+		TORRENT_ASSERT(is_single_thread());
+		m_connection_preferences = std::move(preferences);
+	}
+
 	torrent_state torrent::get_peer_list_state()
 	{
 		torrent_state ret;
 		ret.is_finished = is_finished();
+		ret.connection_preferences = m_connection_preferences;
 		ret.allow_multiple_connections_per_ip = settings().get_bool(settings_pack::allow_multiple_connections_per_ip);
 		ret.max_peerlist_size = is_paused()
 			? settings().get_int(settings_pack::max_paused_peerlist_size)

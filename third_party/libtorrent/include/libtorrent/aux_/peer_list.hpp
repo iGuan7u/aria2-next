@@ -34,6 +34,8 @@ see LICENSE file.
 #include "libtorrent/peer_info.hpp" // for peer_source_flags_t
 #include "libtorrent/string_view.hpp"
 #include "libtorrent/pex_flags.hpp"
+#include "libtorrent/peer_connection_preferences.hpp"
+#include <memory>
 
 namespace libtorrent::aux {
 
@@ -45,6 +47,7 @@ namespace libtorrent::aux {
 	struct torrent_state
 	{
 		bool is_finished = false;
+		std::shared_ptr<peer_connection_preferences const> connection_preferences;
 		bool allow_multiple_connections_per_ip = false;
 
 		// this is set by peer_list::add_peer to either true or false
@@ -193,7 +196,10 @@ namespace libtorrent::aux {
 			, pex_flags_t flags, torrent_state* state);
 
 		void find_connect_candidates(std::vector<torrent_peer*>& peers
-			, int session_time, torrent_state* state);
+			, int session_time, torrent_state* state
+			, std::vector<torrent_peer*>* preferred = nullptr);
+		torrent_peer* connect_preferred_peer(int session_time, torrent_state* state);
+		void clear_candidate_cache();
 
 		bool is_connect_candidate(torrent_peer const& p) const;
 		bool is_erase_candidate(torrent_peer const& p) const;
@@ -236,6 +242,10 @@ namespace libtorrent::aux {
 
 		// a list of good connect candidates
 		std::vector<torrent_peer*> m_candidate_cache;
+		std::vector<torrent_peer*> m_preferred_cache;
+		std::shared_ptr<peer_connection_preferences const> m_connection_preferences;
+		unsigned m_preference_round = 0;
+		unsigned m_preference_selections = 0;
 
 		// The number of peers in our torrent_peer list
 		// that are connect candidates. i.e. they're

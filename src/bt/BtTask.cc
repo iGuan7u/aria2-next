@@ -293,14 +293,19 @@ void BtTask::attached(const lt::torrent_handle& handle)
 
 void BtTask::addFailed(const lt::error_code& error)
 {
+  addFailed(error == lt::errors::duplicate_torrent ? ErrorCode::DuplicateInfoHash
+                                                  : ErrorCode::Unknown,
+            "Cannot add the torrent: " + error.message());
+}
+
+void BtTask::addFailed(ErrorCode code, std::string message)
+{
   phase_ = Phase::Idle;
   if (auto done = std::exchange(stopped_, nullptr)) {
     done();
     return;
   }
-  failed(error == lt::errors::duplicate_torrent ? ErrorCode::DuplicateInfoHash
-                                                : ErrorCode::Unknown,
-         "Cannot add the torrent: " + error.message());
+  failed(code, std::move(message));
 }
 
 void BtTask::stop(bool, std::function<void()> done)
@@ -916,6 +921,8 @@ json::array BtTask::peers() const
     json::object entry;
     const auto remote = peer.remote_endpoint();
     entry["ip"] = remote.address().to_string();
+    entry["preferredOperatorMatch"] =
+        engine().bt().preferredOperatorMatch(remote.address());
     entry["port"] = std::to_string(remote.port());
     entry["peerId"] = text::percentEncode(std::string_view(
         peer.pid.data(), static_cast<size_t>(peer.pid.size())));

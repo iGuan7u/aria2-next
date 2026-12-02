@@ -79,8 +79,56 @@ To choose tracks, add with `media-pause-after-probe=true`, read
 | `aria2.forceBtAnnounce` | `gid` | `gid`; announces to trackers, DHT and local discovery |
 | `aria2.forceBtRecheck` | `gid` | `gid`; hashes the downloaded data again |
 | `aria2.setBtPeerBlocklist` | `[rule]` (address, CIDR block or range) | `{ruleCount, revision}`; replaces the list, an empty array clears it, one invalid rule rejects the call |
-| `aria2.getBtSessionStatus` | | Session-wide BitTorrent state |
+| `aria2.reloadBtOperatorIp` | | `OK`; queues a reload of the configured local operator CIDRs |
+| `aria2.getBtSessionStatus` | | Session-wide BitTorrent state, including `peerPreference` |
 | `aria2.inspectTorrent` | base64 `.torrent` | `{name, mode, totalLength, infoHashV1, infoHashV2, files}` without adding a task |
+
+`aria2.getPeers` additionally returns boolean `preferredOperatorMatch`, indicating
+membership in the currently published operator set, independent of connection
+state or direction. Unmatched addresses are not necessarily foreign addresses.
+
+To prefer an operator, set `bt-preferred-operator` to `chinanet`, `unicom`, `cmcc`,
+`cernet` or `cstnet`, and set `bt-operator-ip-dir` to a directory containing that
+operator's `<operator>46.txt` file from
+[china-operator-ip](https://github.com/gaoyifan/china-operator-ip/tree/ip-lists).
+For example:
+
+```ini
+bt-preferred-operator=cmcc
+bt-operator-ip-dir=/data/operator-ip
+```
+
+The default `none` uses native peer selection. Files are local data, not build
+or runtime network dependencies. Fetch updates outside the engine, retain the
+upstream MIT notice when distributing data, replace files atomically, then call
+`aria2.reloadBtOperatorIp`. The engine accepts IPv4/IPv6 CIDRs with blank or
+comment lines, up to 8 MiB and 100,000 rules; one malformed line or an empty set
+rejects the snapshot. Global changes to either option also queue a reload.
+
+Reloading is asynchronous. `peerPreference` reports `configuredOperator`,
+`activeOperator`, boolean `loading`, string `revision`, `sha256`, `source`,
+Unix-seconds `loadedAt`, `rules`, `preferredAttempts`, `otherAttempts`, `fallbacks`
+and `lastError`. Except for `loading`, these fields are strings. An `OK` RPC
+response acknowledges the request, not successful loading or network-thread
+installation. Wait for `loading=false` and inspect `lastError`. The active
+operator can differ from the configured operator after an unsuccessful reload;
+the previous published snapshot stays active, even if it was `none`.
+
+The revision describes the published snapshot. New snapshots reset counters,
+shared across torrents for that snapshot. Attempts count candidates passed to
+libtorrent's connection routine, including local failures, not completed
+handshakes. Fallbacks count selections borrowing an empty group's opportunity.
+Pending attempts from an earlier revision can still finish after publication.
+
+Preference affects outgoing connections while downloading, including magnet
+metadata discovery. At equal failure count and local-peer status, three turns
+favor matching peers and one favors other peers; empty groups lend their turns
+immediately. Native retry backoff and blocking still apply. Selection scans at
+most 300 known peers at a time, so a matching address outside the current scan
+may be considered later. Existing connections are retained, and ordinary
+connections are not evicted when a preferred peer appears. Incoming connections
+and completed torrents retain native behavior. This is an initial selection
+bias, not a guarantee of faster downloads, connection-count shares or throughput.
 
 ### ED2K
 

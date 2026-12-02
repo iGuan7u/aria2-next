@@ -136,7 +136,7 @@ namespace libtorrent::aux {
 		for (auto* p : m_peers)
 			m_peer_allocator.free_peer_entry(p);
 		m_peers.clear();
-		m_candidate_cache.clear();
+		clear_candidate_cache();
 		m_num_connect_candidates = 0;
 		m_num_seeds = 0;
 	}
@@ -311,8 +311,11 @@ namespace libtorrent::aux {
 
 		// if this peer is in the connect candidate
 		// cache, erase it from there as well
-		auto const ci = std::find(m_candidate_cache.begin(), m_candidate_cache.end(), *i);
-		if (ci != m_candidate_cache.end()) m_candidate_cache.erase(ci);
+		for (auto* cache : {&m_candidate_cache, &m_preferred_cache})
+		{
+			auto const ci = std::find(cache->begin(), cache->end(), *i);
+			if (ci != cache->end()) cache->erase(ci);
+		}
 
 		m_peer_allocator.free_peer_entry(*i);
 		m_peers.erase(i);
@@ -491,14 +494,15 @@ namespace libtorrent::aux {
 		return true;
 	}
 
-	void peer_list::find_connect_candidates(std::vector<torrent_peer*>& peers
-		, int session_time, torrent_state* state)
+	void peer_list::find_connect_candidates(std::vector<torrent_peer*>& ordinary
+		, int session_time, torrent_state* state, std::vector<torrent_peer*>* preferred)
 	{
 		TORRENT_ASSERT(is_single_thread());
 		INVARIANT_CHECK;
 
 		const int candidate_count = 10;
-		peers.reserve(candidate_count);
+		ordinary.reserve(candidate_count);
+		if (preferred) preferred->reserve(candidate_count);
 
 		int erase_candidate = -1;
 
@@ -557,6 +561,9 @@ namespace libtorrent::aux {
 				&& session_time - pe.last_connected <
 				(int(pe.failcount) + 1) * state->min_reconnect_time)
 				continue;
+
+			auto& peers = preferred && state->connection_preferences->prefers(pe.address())
+				? *preferred : ordinary;
 
 			// compare peer returns true if lhs is better than rhs. In this
 			// case, it returns true if the current candidate is better than
@@ -1052,6 +1059,7 @@ namespace libtorrent::aux {
 		if (is_connect_candidate(*p))
 			update_connect_candidates(1);
 
+		if (m_connection_preferences) clear_candidate_cache();
 		return true;
 	}
 
@@ -1270,6 +1278,62 @@ namespace libtorrent::aux {
 		return p;
 	}
 
+	void peer_list::clear_candidate_cache()
+	{
+		m_candidate_cache.clear();
+		m_preferred_cache.clear();
+		m_preference_selections = 0;
+	}
+
+	torrent_peer* peer_list::connect_preferred_peer(int session_time, torrent_state* state)
+	{
+		// Periodic bounded rescans preserve round-robin progress through large
+		// lists even while the preferred cache still has entries.
+		if (m_preference_selections >= 10) clear_candidate_cache();
+		for (auto* cache : {&m_candidate_cache, &m_preferred_cache})
+		{
+			cache->erase(std::remove_if(cache->begin(), cache->end(), [&](torrent_peer* p) {
+				return !is_connect_candidate(*p) || (p->last_connected
+					&& session_time - p->last_connected
+						< (int(p->failcount) + 1) * state->min_reconnect_time);
+			}), cache->end());
+			std::sort(cache->begin(), cache->end(), [&](torrent_peer const* a, torrent_peer const* b) {
+				return compare_peer(a, b, state->ip, state->port, state->is_finished);
+			});
+		}
+		if (m_candidate_cache.empty() || m_preferred_cache.empty())
+		{
+			clear_candidate_cache();
+			find_connect_candidates(m_candidate_cache, session_time, state, &m_preferred_cache);
+		}
+		bool const prefer = m_preference_round != 3;
+		auto* chosen = prefer ? &m_preferred_cache : &m_candidate_cache;
+		auto* other = prefer ? &m_candidate_cache : &m_preferred_cache;
+		if (chosen->empty())
+		{
+			if (other->empty()) return nullptr;
+			std::swap(chosen, other);
+			state->connection_preferences->fallbacks.fetch_add(1, std::memory_order_relaxed);
+		}
+		else if (!other->empty())
+		{
+			auto const* a = chosen->front();
+			auto const* b = other->front();
+			if (b->failcount < a->failcount || (b->failcount == a->failcount
+				&& is_local(b->address()) && !is_local(a->address())))
+				std::swap(chosen, other);
+		}
+		auto* p = chosen->front();
+		chosen->erase(chosen->begin());
+		m_preference_round = (m_preference_round + 1) % 4;
+		++m_preference_selections;
+		auto& counter = chosen == &m_preferred_cache
+			? state->connection_preferences->preferred_attempts
+			: state->connection_preferences->other_attempts;
+		counter.fetch_add(1, std::memory_order_relaxed);
+		return p;
+	}
+
 	torrent_peer* peer_list::connect_one_peer(int session_time, torrent_state* state)
 	{
 		TORRENT_ASSERT(is_single_thread());
@@ -1277,6 +1341,16 @@ namespace libtorrent::aux {
 
 		if (bool(m_finished) != state->is_finished)
 			recalculate_connect_candidates(state);
+
+		auto const preferences = state->is_finished
+			? std::shared_ptr<peer_connection_preferences const>{} : state->connection_preferences;
+		if (preferences != m_connection_preferences)
+		{
+			clear_candidate_cache();
+			m_preference_round = 0;
+			m_connection_preferences = preferences;
+		}
+		if (preferences) return connect_preferred_peer(session_time, state);
 
 		// clear out any peers from the cache that no longer
 		// are connection candidates

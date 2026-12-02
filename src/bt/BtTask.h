@@ -68,6 +68,7 @@ public:
   // Called by Session on the control thread.
   void attached(const lt::torrent_handle& handle);
   void addFailed(const lt::error_code& error);
+  void addFailed(ErrorCode code, std::string message);
   void handle(lt::alert* alert);
   void updated(const lt::torrent_status& status);
   void detached();

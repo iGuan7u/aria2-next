@@ -2,17 +2,23 @@
 #pragma once
 
 #include "bt/Blocklist.h"
+#include "bt/OperatorIp.h"
+#include "disk/DiskPool.h"
 
 #include <boost/asio/steady_timer.hpp>
 #include <boost/json/object.hpp>
 #include <libtorrent/add_torrent_params.hpp>
+#include <libtorrent/address.hpp>
 #include <libtorrent/fwd.hpp>
 #include <libtorrent/torrent_handle.hpp>
 
 #include <atomic>
+#include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace aria2 {
@@ -52,6 +58,10 @@ public:
   lt::session& native() { return *session_; }
 
   boost::json::object status() const;
+  // Reload asynchronously; errors retain the active snapshot and appear in
+  // status.
+  void reloadOperatorIp();
+  bool preferredOperatorMatch(const lt::address& address) const;
 
   // Replaces the active peer blocklist, as aria2.setBtPeerBlocklist does for
   // PeerBanHelper. Returns the revision, which advances only when the blocked
@@ -64,6 +74,8 @@ private:
   void dispatch(lt::alert* alert);
   void tick();
   void loadBlocklist();
+  void publishOperatorIp(OperatorIp data);
+  void flushPendingAdds();
   void saveState();
   std::shared_ptr<BtTask> taskFor(const lt::torrent_handle& handle) const;
 
@@ -88,6 +100,16 @@ private:
   size_t blocklistRules_ = 0;
   std::uint64_t blocklistRevision_ = 0;
   int ticks_ = 0;
+  OperatorIp operatorIp_;
+  std::optional<DiskPool::Strand> operatorStrand_;
+  std::vector<std::pair<std::weak_ptr<BtTask>, lt::add_torrent_params>> pendingAdds_;
+  std::uint64_t operatorRequest_ = 0;
+  std::uint64_t operatorRevision_ = 0;
+  std::string operatorError_;
+  std::int64_t operatorLoadedAt_ = 0;
+  bool operatorReady_ = false;
+  bool operatorValid_ = false;
+  bool operatorLoading_ = false;
 };
 
 } // namespace aria2::bt
