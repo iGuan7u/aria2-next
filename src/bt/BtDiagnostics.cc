@@ -12,6 +12,7 @@
 #include <libtorrent/torrent_flags.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <vector>
 
@@ -48,26 +49,41 @@ void Session::logAlert(lt::alert* alert) const
   auto* torrent = dynamic_cast<lt::torrent_alert*>(alert);
   const auto task = torrent ? taskFor(torrent->handle) : nullptr;
   const auto owner = task ? gidText(task->gid()) : std::string("session");
+  // The log prefix is dispatch time. Alerts can accumulate while the control
+  // thread is busy, so preserve their age before interpreting clustered logs.
+  const auto delay = std::chrono::duration_cast<std::chrono::milliseconds>(
+                         lt::clock_type::now() - alert->timestamp())
+                         .count();
   // The native message includes endpoint and transport. Numeric errors and
   // their category remain comparable across localized OS error messages.
   if (auto* disconnected = lt::alert_cast<lt::peer_disconnected_alert>(alert)) {
-    log::debug("{}: BT event={} error_category={} error_value={} "
-               "operation={} reason={} detail={}",
-               owner, alert->what(), disconnected->error.category().name(),
-               disconnected->error.value(),
-               lt::operation_name(disconnected->op),
-               static_cast<int>(disconnected->reason), alert->message());
+    log::debug(
+        "{}: BT event={} alert_delay_ms={} error_category={} error_value={} "
+        "operation={} reason={} detail={}",
+        owner, alert->what(), delay, disconnected->error.category().name(),
+        disconnected->error.value(), lt::operation_name(disconnected->op),
+        static_cast<int>(disconnected->reason), alert->message());
   }
   else if (auto* error = lt::alert_cast<lt::peer_error_alert>(alert)) {
-    log::debug("{}: BT event={} error_category={} error_value={} "
-               "operation={} detail={}",
-               owner, alert->what(), error->error.category().name(),
-               error->error.value(), lt::operation_name(error->op),
+    log::debug(
+        "{}: BT event={} alert_delay_ms={} error_category={} error_value={} "
+        "operation={} detail={}",
+        owner, alert->what(), delay, error->error.category().name(),
+        error->error.value(), lt::operation_name(error->op), alert->message());
+  }
+  else if (auto* connected = lt::alert_cast<lt::peer_connect_alert>(alert)) {
+    // In this libtorrent version an outgoing alert is posted immediately
+    // after async_connect(), before the socket or BT handshake completes.
+    log::debug("{}: BT event={} alert_delay_ms={} stage={} detail={}", owner,
+               alert->what(), delay,
+               connected->direction == lt::peer_connect_alert::direction_t::out
+                   ? "outgoing_attempt"
+                   : "incoming_associated",
                alert->message());
   }
   else {
-    log::debug("{}: BT event={} detail={}", owner, alert->what(),
-               alert->message());
+    log::debug("{}: BT event={} alert_delay_ms={} detail={}", owner,
+               alert->what(), delay, alert->message());
   }
 }
 

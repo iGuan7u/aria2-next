@@ -24,8 +24,18 @@ and transport. Disconnects also include the numeric error, its category,
 operation and close reason. Compare event timestamps for the same GID and
 endpoint to measure the observed gap until reconnection; this does not report
 when libtorrent scheduled a retry, and a changed incoming port can prevent
-matching the two connections. An outgoing connection event does not establish
-that the handshake completed or that payload reception resumed.
+matching the two connections. In this libtorrent version, an outgoing connection
+event is emitted when the asynchronous connection attempt starts, before TCP
+or BT handshake completion. Its `stage` is `outgoing_attempt`; incoming
+association uses `incoming_associated`. Neither event establishes that payload
+reception resumed.
+
+Log timestamps reflect control-thread dispatch. `alert_delay_ms` measures the
+time since libtorrent created the alert using libtorrent's clock. Large delays
+mean the line's timestamp is not a good estimate of when the network event
+occurred. Subtract the delay for an approximate event time; a cluster of log
+lines alone does not establish simultaneous network failures. This delay does
+not identify which thread or operation held up alert delivery.
 Performance warnings appear at `info` level.
 
 | Evidence | Interpretation |
