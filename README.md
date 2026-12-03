@@ -94,30 +94,24 @@ guidelines are in [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md).
 
 ## Downloads
 
-Prebuilt artifacts are published on the [GitHub Releases](https://github.com/AnInsomniacy/aria2-next/releases) page.
+Prebuilt artifacts for Linux AMD64 (x86_64) are published on the [GitHub Releases](https://github.com/AnInsomniacy/aria2-next/releases) page.
 
 | Platform | Architecture | Artifact |
 | --- | --- | --- |
 | Linux | x86_64 | `aria2-next-<version>-linux-x86_64` |
-| Linux | ARM64 | `aria2-next-<version>-linux-aarch64` |
-| macOS | Apple Silicon | `aria2-next-<version>-macos-arm64` |
-| macOS | Intel | `aria2-next-<version>-macos-x86_64` |
-| Windows | x86_64 | `aria2-next-<version>-windows-x86_64.exe` |
-| Windows | ARM64 | `aria2-next-<version>-windows-arm64.exe` |
-| Android 7.0+ | ARM64 | `aria2-next-<version>-android-arm64` |
 | Checksums | all release assets | `aria2-next-<version>-checksums.sha256` |
 
-Linux, macOS and Android downloads are executable files; if the executable bit
-was cleared, run `chmod +x ./aria2-next-<version>-<platform>`. Linux binaries
-require glibc 2.35 or newer.
+The Linux download is an executable file; if the executable bit was cleared,
+run `chmod +x ./aria2-next-<version>-linux-x86_64`. The binary requires glibc
+2.35 or newer. Other platforms can be built from source.
 
-On macOS and Linux, Homebrew installs the same binaries from the project's tap:
+On Linux AMD64, Homebrew installs the same binary from the project's tap:
 
 ```bash
 brew install aninsomniacy/aria2-next/aria2-next
 ```
 
-Container images for Linux x86_64 and ARM64 are published to the GitHub
+Container images for Linux AMD64 (`linux/amd64`) are published to the GitHub
 Container Registry:
 
 ```bash

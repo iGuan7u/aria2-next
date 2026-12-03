@@ -1,8 +1,8 @@
 #!/bin/sh
 # Prints the Homebrew formula for a published release.
 #
-# The formula installs the release's standalone macOS and Linux binaries and
-# pins each one to its SHA-256 from the release checksums file. The release
+# The formula installs the release's standalone Linux AMD64 binary and
+# pins it to its SHA-256 from the release checksums file. The release
 # workflow writes it to Formula/aria2-next.rb in AnInsomniacy/homebrew-aria2-next.
 set -eu
 
@@ -35,9 +35,6 @@ sha() {
   printf '%s' "$value"
 }
 
-macos_arm64=$(sha macos-arm64)
-macos_x86_64=$(sha macos-x86_64)
-linux_aarch64=$(sha linux-aarch64)
 linux_x86_64=$(sha linux-x86_64)
 
 cat <<EOF
@@ -52,27 +49,11 @@ class Aria2Next < Formula
     strategy :github_latest
   end
 
-  on_macos do
-    on_arm do
-      url "https://github.com/AnInsomniacy/aria2-next/releases/download/v#{version}/aria2-next-#{version}-macos-arm64"
-      sha256 "${macos_arm64}"
-    end
-    on_intel do
-      url "https://github.com/AnInsomniacy/aria2-next/releases/download/v#{version}/aria2-next-#{version}-macos-x86_64"
-      sha256 "${macos_x86_64}"
-    end
-  end
+  depends_on :linux
+  depends_on arch: :x86_64
 
-  on_linux do
-    on_arm do
-      url "https://github.com/AnInsomniacy/aria2-next/releases/download/v#{version}/aria2-next-#{version}-linux-aarch64"
-      sha256 "${linux_aarch64}"
-    end
-    on_intel do
-      url "https://github.com/AnInsomniacy/aria2-next/releases/download/v#{version}/aria2-next-#{version}-linux-x86_64"
-      sha256 "${linux_x86_64}"
-    end
-  end
+  url "https://github.com/AnInsomniacy/aria2-next/releases/download/v#{version}/aria2-next-#{version}-linux-x86_64"
+  sha256 "${linux_x86_64}"
 
   def install
     bin.install Dir["aria2-next-*"].first => "aria2-next"

@@ -30,6 +30,7 @@ jobs:
           bash -n packaging/scripts/build-release
           bash -n packaging/scripts/check-runtime-deps
           bash -n packaging/scripts/verify-runner-tools
+          sh -n packaging/scripts/render-homebrew-formula
 
       - name: Verify runner tools
         run: packaging/scripts/verify-runner-tools ci

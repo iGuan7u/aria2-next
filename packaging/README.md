@@ -34,9 +34,11 @@ are applied consistently to every dependency.
 
 Official release builds use `packaging/scripts/release-size-profile` to apply size-oriented compiler flags, per-function and per-data sections, and platform linker dead-code elimination. The profile is used by GitHub release jobs so portable artifacts keep the maintained dependency baseline without retaining avoidable unused code.
 
-GitHub Release assets are bare executable binaries named `aria2-next-<version>-<platform>-<architecture>`, plus a SHA-256 checksum file. Source code and license material are provided by the GitHub release tag source archives.
+GitHub Actions builds and publishes only the Linux AMD64 (x86_64) target. GitHub Release assets are the bare executable `aria2-next-<version>-linux-x86_64` and `aria2-next-<version>-checksums.sha256`. Manual validation supports release and debug profiles; debug asset names include `-debug` after the version. Source code and license material are provided by the GitHub release tag source archives. The other platform helpers remain available for local builds.
 
-Container images are published automatically after official release assets are uploaded and remain independently publishable through the manual Docker workflow. GitHub Container Registry receives `ghcr.io/aninsomniacy/aria2-next:v<version>` and `ghcr.io/aninsomniacy/aria2-next:latest`. The image is assembled from the selected GitHub Release Linux x86_64 and Linux ARM64 binaries instead of rebuilding aria2-next inside Docker. `PUID` and `PGID` are mandatory. The entrypoint assigns persistent mounts to those IDs and seeds the configuration and session state. Non-root IDs are recommended; UID or GID `0` remains available with an explicit startup warning.
+Container images are published automatically after official release assets are uploaded and remain independently publishable through the manual Docker workflow. GitHub Container Registry receives `ghcr.io/aninsomniacy/aria2-next:v<version>` and `ghcr.io/aninsomniacy/aria2-next:latest` for `linux/amd64`. The image is assembled from the selected GitHub Release Linux x86_64 binary instead of rebuilding aria2-next inside Docker. Both tags are pushed by a single build job. `PUID` and `PGID` are mandatory. The entrypoint assigns persistent mounts to those IDs and seeds the configuration and session state. Non-root IDs are recommended; UID or GID `0` remains available with an explicit startup warning.
+
+When enabled, the release workflow updates the Homebrew tap with a Linux AMD64-only formula using the published checksum.
 
 `packaging/scripts/check-runtime-deps` and `packaging/scripts/size-audit` remain available for manual release inspection.
 
