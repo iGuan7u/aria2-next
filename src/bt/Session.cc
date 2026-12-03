@@ -59,6 +59,16 @@ constexpr std::pair<const char*, const char*> statusMetrics[] = {
     {"queuedDiskJobs", "disk.queued_disk_jobs"},
 };
 
+constexpr const char* diagnosticMetrics[] = {
+    "peer.num_peers_down_disk", "peer.num_peers_down_unchoked",
+    "peer.num_peers_down_requests", "disk.queued_disk_jobs",
+    "disk.queued_write_bytes", "disk.disk_write_time", "disk.disk_hash_time",
+    "net.recv_payload_bytes", "net.sent_payload_bytes",
+    "peer.connreset_peers", "peer.eof_peers", "peer.connect_timeouts",
+    "peer.transport_timeout_peers", "peer.error_tcp_peers",
+    "peer.error_utp_peers", "peer.error_rc4_peers",
+    "peer.error_encrypted_peers", "peer.connection_attempts"};
+
 std::vector<std::string> interfaces(const Options& options)
 {
   std::vector<std::string> result;
@@ -231,11 +241,14 @@ lt::settings_pack settingsFor(const Options& options)
   pack.set_bool(lt::settings_pack::ssrf_mitigation, true);
 
   pack.set_int(lt::settings_pack::alert_queue_size, 16384);
-  pack.set_int(lt::settings_pack::alert_mask,
-               lt::alert_category::error | lt::alert_category::status |
-                   lt::alert_category::storage | lt::alert_category::file_progress |
-                   lt::alert_category::port_mapping |
-                   lt::alert_category::performance_warning);
+  auto alerts = lt::alert_category::error | lt::alert_category::status |
+                lt::alert_category::storage | lt::alert_category::file_progress |
+                lt::alert_category::port_mapping |
+                lt::alert_category::performance_warning;
+  if (log::enabled(log::Level::Debug)) {
+    alerts |= lt::alert_category::connect | lt::alert_category::peer;
+  }
+  pack.set_int(lt::settings_pack::alert_mask, alerts);
   return pack;
 }
 
@@ -262,10 +275,14 @@ Session::Session(Engine& engine) : engine_(engine), ticker_(engine.io())
   params.settings = settingsFor(engine.global());
   session_ = std::make_unique<lt::session>(std::move(params));
   session_->set_alert_notify([this] { schedule(); });
+  logSettings();
   const auto& metrics = lt::session_stats_metrics();
   counters_.resize(metrics.size());
   for (const auto& [key, metric] : statusMetrics) {
     metrics_.emplace_back(key, lt::find_metric_idx(metric));
+  }
+  for (const auto* metric : diagnosticMetrics) {
+    diagnosticMetrics_.emplace_back(metric, lt::find_metric_idx(metric));
   }
   loadBlocklist();
   reloadOperatorIp();
@@ -308,9 +325,11 @@ std::shared_ptr<BtTask> Session::taskFor(const lt::torrent_handle& handle) const
 
 void Session::dispatch(lt::alert* alert)
 {
-  // Web seed, tracker, peer and file errors explain a stalled swarm.
-  if (alert->category() & lt::alert_category::error) {
-    log::debug("BitTorrent: {}", alert->message());
+  logAlert(alert);
+  // performance_alert derives from torrent_alert; log it before the task
+  // dispatch below returns, otherwise these warnings are silently lost.
+  if (auto* warning = lt::alert_cast<lt::performance_alert>(alert)) {
+    log::info("BitTorrent: {}", warning->message());
   }
   if (auto* added = lt::alert_cast<lt::add_torrent_alert>(alert)) {
     auto* owner = added->params.userdata.get<BtTask>();
@@ -359,6 +378,18 @@ void Session::dispatch(lt::alert* alert)
   if (auto* stats = lt::alert_cast<lt::session_stats_alert>(alert)) {
     const auto values = stats->counters();
     std::copy(values.begin(), values.end(), counters_.begin());
+    if (log::enabled(log::Level::Debug) && !tasks_.empty()) {
+      std::string fields;
+      for (const auto& [name, index] : diagnosticMetrics_) {
+        if (index >= 0 && static_cast<size_t>(index) < values.size()) {
+          fields += fmt::format(" {}={}", name, values[index]);
+        }
+      }
+      log::debug("BitTorrent session:{} dropped_alerts={} overall_down_limit={} "
+                 "overall_up_limit={}", fields, droppedAlerts_,
+                 engine_.global().integer("max-overall-download-limit"),
+                 engine_.global().integer("max-overall-upload-limit"));
+    }
   }
   else if (auto* listening = lt::alert_cast<lt::listen_succeeded_alert>(alert)) {
     const auto address = listening->address.to_string();
@@ -382,9 +413,6 @@ void Session::dispatch(lt::alert* alert)
   else if (auto* external = lt::alert_cast<lt::external_ip_alert>(alert)) {
     externalAddress_ = external->external_address.to_string();
   }
-  else if (auto* warning = lt::alert_cast<lt::performance_alert>(alert)) {
-    log::info("BitTorrent: {}", warning->message());
-  }
   else if (auto* dropped = lt::alert_cast<lt::alerts_dropped_alert>(alert)) {
     droppedAlerts_ += dropped->dropped_alerts.count();
   }
@@ -401,8 +429,16 @@ void Session::tick()
   // moves with the transfer rather than piece by piece.
   session_->post_torrent_updates(lt::torrent_handle::query_pieces |
                                  lt::torrent_handle::query_accurate_download_counters);
-  if (ticks_++ % 10 == 0) {
+  const bool diagnose = log::enabled(log::Level::Debug) && ticks_ % 4 == 0;
+  if (ticks_++ % 10 == 0 || diagnose) {
     session_->post_session_stats();
+  }
+  if (diagnose) {
+    for (const auto& [handle, weak] : tasks_) {
+      if (auto task = weak.lock()) {
+        task->diagnose();
+      }
+    }
   }
   ticker_.expires_after(500ms);
   ticker_.async_wait([this](const boost::system::error_code& error) {
@@ -535,6 +571,7 @@ void Session::optionsChanged(const std::vector<std::string>& names)
   }
   try {
     session_->apply_settings(settingsFor(engine_.global()));
+    logSettings();
   }
   catch (const Error& error) {
     log::error("BitTorrent settings not applied: {}", error.what());

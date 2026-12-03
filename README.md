@@ -92,6 +92,10 @@ HLS/DASH) and `tools/bench` (throughput, tail latency, CPU and memory under
 throttling, stalls, resets, overload and broken ranges). Contribution
 guidelines are in [`docs/CONTRIBUTING.md`](docs/CONTRIBUTING.md).
 
+For unstable torrent throughput, see [BitTorrent diagnostics](docs/bittorrent-diagnostics.md)
+for logging commands and how to distinguish disk backpressure, peer choking,
+request timeouts and bandwidth limits.
+
 ## Downloads
 
 Prebuilt artifacts for Linux AMD64 (x86_64) are published on the [GitHub Releases](https://github.com/AnInsomniacy/aria2-next/releases) page.

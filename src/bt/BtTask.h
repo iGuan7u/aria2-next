@@ -72,6 +72,8 @@ public:
   void handle(lt::alert* alert);
   void updated(const lt::torrent_status& status);
   void detached();
+  // Debug snapshots, requested asynchronously without blocking control work.
+  void diagnose();
 
 private:
   enum class Phase { Idle, Adding, Running, Saving, Removing };
@@ -95,6 +97,7 @@ private:
   int64_t wantedLength() const;
   std::string selectionState() const;
   std::string torrentState() const;
+  void logPeers(const std::vector<lt::peer_info>& peers) const;
 
   lt::add_torrent_params params_;
   std::string torrentPath_;

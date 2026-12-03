@@ -425,6 +425,11 @@ void BtTask::handle(lt::alert* alert)
   else if (auto* progress = lt::alert_cast<lt::file_progress_alert>(alert)) {
     fileProgress_.assign(progress->files.begin(), progress->files.end());
   }
+  else if (auto* peers = lt::alert_cast<lt::peer_info_alert>(alert)) {
+    if (phase_ == Phase::Running && log::enabled(log::Level::Debug)) {
+      logPeers(peers->peer_info);
+    }
+  }
   else if (auto* fileError = lt::alert_cast<lt::file_error_alert>(alert)) {
     finish(Outcome::Fail, storageError(fileError->error),
            fmt::format("{}: {}", fileError->filename(),

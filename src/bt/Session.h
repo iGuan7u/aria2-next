@@ -72,6 +72,8 @@ private:
   void schedule();
   void drain();
   void dispatch(lt::alert* alert);
+  void logAlert(lt::alert* alert) const;
+  void logSettings() const;
   void tick();
   void loadBlocklist();
   void publishOperatorIp(OperatorIp data);
@@ -96,6 +98,7 @@ private:
   std::string externalAddress_;
   std::vector<std::int64_t> counters_;
   std::vector<std::pair<const char*, int>> metrics_; // status key -> counter index
+  std::vector<std::pair<const char*, int>> diagnosticMetrics_;
   std::uint64_t droppedAlerts_ = 0;
   size_t blocklistRules_ = 0;
   std::uint64_t blocklistRevision_ = 0;
